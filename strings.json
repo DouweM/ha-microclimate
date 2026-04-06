@@ -1,0 +1,20 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Microclimate",
+        "description": "Enter the URL of your Microclimate API server.",
+        "data": {
+          "api_url": "API URL"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the Microclimate API.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This Microclimate instance is already configured."
+    }
+  }
+}

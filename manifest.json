@@ -1,0 +1,11 @@
+{
+  "domain": "microclimate",
+  "name": "Microclimate",
+  "codeowners": ["@DouweM"],
+  "config_flow": true,
+  "documentation": "https://github.com/DouweM/ha-microclimate",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/DouweM/ha-microclimate/issues",
+  "requirements": ["httpx>=0.28"],
+  "version": "0.1.0"
+}
