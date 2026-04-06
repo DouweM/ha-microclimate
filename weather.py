@@ -105,9 +105,12 @@ class MicroclimateWeather(CoordinatorEntity[MicroclimateCoordinator], WeatherEnt
         """Return daily forecast."""
         forecasts: list[Forecast] = []
         for d in self.coordinator.data.daily:
+            # HA requires RFC 3339 (full UTC datetime). A bare date like
+            # "2026-04-06" causes wrong day-of-week labels in the weather card.
+            date_str = d["date"] + "T12:00:00+00:00"
             forecasts.append(
                 Forecast(
-                    datetime=d["date"],
+                    datetime=date_str,
                     native_temperature=d.get("temperature_max"),
                     native_templow=d.get("temperature_min"),
                     native_precipitation=d.get("precipitation_amount"),
