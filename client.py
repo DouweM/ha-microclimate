@@ -17,6 +17,8 @@ class MicroclimateData:
     daily: list[dict[str, Any]]
     accuracy: dict[str, Any] | None
     status: dict[str, Any] | None
+    sources: list[dict[str, Any]] | None = None
+    ensemble_weights: dict[str, float] | None = None
 
 
 class MicroclimateClient:
@@ -88,10 +90,28 @@ class MicroclimateClient:
         except httpx.HTTPError:
             pass
 
+        sources = None
+        try:
+            sources_resp = await session.get(f"{self._api_url}/api/sources")
+            if sources_resp.status_code == 200:
+                sources = sources_resp.json()
+        except httpx.HTTPError:
+            pass
+
+        ensemble_weights = None
+        try:
+            ens_resp = await session.get(f"{self._api_url}/api/weather/ensemble")
+            if ens_resp.status_code == 200:
+                ensemble_weights = ens_resp.json().get("source_weights")
+        except httpx.HTTPError:
+            pass
+
         return MicroclimateData(
             current=current,
             hourly=hourly,
             daily=daily,
             accuracy=accuracy,
             status=status,
+            sources=sources,
+            ensemble_weights=ensemble_weights,
         )

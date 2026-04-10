@@ -33,11 +33,21 @@ async def async_setup_entry(
         MicroclimateCalibrationStatusSensor(coordinator),
     ]
 
-    # Per-source MAE sensors (one entity per forecast source, graphable individually)
+    # Per-source sensors (one set of entities per forecast source, individually graphable)
+    source_names: set[str] = set()
     status = coordinator.data.status
     if status and "regression_models" in status:
-        for source_name in status["regression_models"]:
-            entities.append(MicroclimateSourceMAESensor(coordinator, source_name))
+        source_names.update(status["regression_models"].keys())
+    if coordinator.data.sources:
+        source_names.update(s["name"] for s in coordinator.data.sources if "name" in s)
+    if coordinator.data.ensemble_weights:
+        source_names.update(coordinator.data.ensemble_weights.keys())
+
+    for source_name in sorted(source_names):
+        entities.append(MicroclimateSourceMAESensor(coordinator, source_name))
+        entities.append(MicroclimateSourceBiasSensor(coordinator, source_name))
+        entities.append(MicroclimateSourceWeightSensor(coordinator, source_name))
+        entities.append(MicroclimateSourceSamplesSensor(coordinator, source_name))
 
     async_add_entities(entities)
 
@@ -248,41 +258,102 @@ class MicroclimateTopSourceSensor(_MicroclimateSensor):
         return best[0]
 
 
-class MicroclimateSourceMAESensor(_MicroclimateSensor):
-    """Per-source regression CV MAE — one entity per forecast source."""
+class _MicroclimateSourceSensor(_MicroclimateSensor):
+    """Base class for per-source sensors."""
+
+    def __init__(self, coordinator: MicroclimateCoordinator, source_name: str, suffix: str) -> None:
+        super().__init__(coordinator, f"source_{suffix}_{source_name}")
+        self._source_name = source_name
+
+    def _source_info(self) -> dict | None:
+        """Get this source's info from /api/sources."""
+        sources = self.coordinator.data.sources
+        if not sources:
+            return None
+        for s in sources:
+            if s.get("name") == self._source_name:
+                return s
+        return None
+
+    def _regression_info(self) -> dict | None:
+        """Get this source's regression model info from /api/status."""
+        status = self._status()
+        if not status:
+            return None
+        return status.get("regression_models", {}).get(self._source_name)
+
+
+class MicroclimateSourceMAESensor(_MicroclimateSourceSensor):
+    """Per-source MAE."""
 
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:chart-line"
 
     def __init__(self, coordinator: MicroclimateCoordinator, source_name: str) -> None:
-        super().__init__(coordinator, f"source_mae_{source_name}")
-        self._source_name = source_name
+        super().__init__(coordinator, source_name, "mae")
         self._attr_name = f"MAE {source_name}"
 
     @property
     def native_value(self) -> float | None:
-        status = self._status()
-        if not status:
-            return None
-        model = status.get("regression_models", {}).get(self._source_name)
-        if not model:
-            return None
-        return model.get("cv_mae")
+        info = self._source_info()
+        if info and info.get("avg_mae") is not None:
+            return info["avg_mae"]
+        # Fall back to regression CV MAE
+        reg = self._regression_info()
+        return reg.get("cv_mae") if reg else None
+
+
+class MicroclimateSourceBiasSensor(_MicroclimateSourceSensor):
+    """Per-source bias."""
+
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:swap-vertical"
+
+    def __init__(self, coordinator: MicroclimateCoordinator, source_name: str) -> None:
+        super().__init__(coordinator, source_name, "bias")
+        self._attr_name = f"Bias {source_name}"
 
     @property
-    def extra_state_attributes(self) -> dict | None:
-        status = self._status()
-        if not status:
+    def native_value(self) -> float | None:
+        info = self._source_info()
+        return info["avg_bias"] if info and info.get("avg_bias") is not None else None
+
+
+class MicroclimateSourceWeightSensor(_MicroclimateSourceSensor):
+    """Per-source ensemble weight (percentage)."""
+
+    _attr_native_unit_of_measurement = "%"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:scale-balance"
+
+    def __init__(self, coordinator: MicroclimateCoordinator, source_name: str) -> None:
+        super().__init__(coordinator, source_name, "weight")
+        self._attr_name = f"Weight {source_name}"
+
+    @property
+    def native_value(self) -> float | None:
+        weights = self.coordinator.data.ensemble_weights
+        if not weights or self._source_name not in weights:
             return None
-        model = status.get("regression_models", {}).get(self._source_name)
-        if not model:
-            return None
-        return {
-            "n_samples": model.get("n_samples"),
-            "n_features": model.get("n_features"),
-            "trained_at": model.get("trained_at"),
-        }
+        return round(weights[self._source_name] * 100, 1)
+
+
+class MicroclimateSourceSamplesSensor(_MicroclimateSourceSensor):
+    """Per-source calibration sample count."""
+
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_icon = "mdi:database"
+
+    def __init__(self, coordinator: MicroclimateCoordinator, source_name: str) -> None:
+        super().__init__(coordinator, source_name, "samples")
+        self._attr_name = f"Samples {source_name}"
+
+    @property
+    def native_value(self) -> int | None:
+        info = self._source_info()
+        return info["total_samples"] if info and info.get("total_samples") is not None else None
 
 
 class MicroclimateCalibrationStatusSensor(_MicroclimateSensor):
