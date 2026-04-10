@@ -21,7 +21,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Microclimate diagnostic sensors."""
     coordinator: MicroclimateCoordinator = entry.runtime_data
-    async_add_entities([
+    entities: list[SensorEntity] = [
         MicroclimateMAESensor(coordinator),
         MicroclimateBiasSensor(coordinator),
         MicroclimateMAE1hSensor(coordinator),
@@ -31,7 +31,15 @@ async def async_setup_entry(
         MicroclimateSourcesSensor(coordinator),
         MicroclimateTopSourceSensor(coordinator),
         MicroclimateCalibrationStatusSensor(coordinator),
-    ])
+    ]
+
+    # Per-source MAE sensors (one entity per forecast source, graphable individually)
+    status = coordinator.data.status
+    if status and "regression_models" in status:
+        for source_name in status["regression_models"]:
+            entities.append(MicroclimateSourceMAESensor(coordinator, source_name))
+
+    async_add_entities(entities)
 
 
 class _MicroclimateSensor(CoordinatorEntity[MicroclimateCoordinator], SensorEntity):
@@ -230,28 +238,50 @@ class MicroclimateTopSourceSensor(_MicroclimateSensor):
 
     @property
     def native_value(self) -> str | None:
-        # Source weights come from the ensemble endpoint via coordinator
         status = self._status()
         if not status:
             return None
         models = status.get("regression_models", {})
         if not models:
             return None
-        # Find source with lowest CV MAE
         best = min(models.items(), key=lambda x: x[1].get("cv_mae", 999))
         return best[0]
+
+
+class MicroclimateSourceMAESensor(_MicroclimateSensor):
+    """Per-source regression CV MAE — one entity per forecast source."""
+
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:chart-line"
+
+    def __init__(self, coordinator: MicroclimateCoordinator, source_name: str) -> None:
+        super().__init__(coordinator, f"source_mae_{source_name}")
+        self._source_name = source_name
+        self._attr_name = f"MAE {source_name}"
+
+    @property
+    def native_value(self) -> float | None:
+        status = self._status()
+        if not status:
+            return None
+        model = status.get("regression_models", {}).get(self._source_name)
+        if not model:
+            return None
+        return model.get("cv_mae")
 
     @property
     def extra_state_attributes(self) -> dict | None:
         status = self._status()
         if not status:
             return None
-        models = status.get("regression_models", {})
-        if not models:
+        model = status.get("regression_models", {}).get(self._source_name)
+        if not model:
             return None
         return {
-            name: round(info.get("cv_mae", 0), 2)
-            for name, info in sorted(models.items(), key=lambda x: x[1].get("cv_mae", 999))
+            "n_samples": model.get("n_samples"),
+            "n_features": model.get("n_features"),
+            "trained_at": model.get("trained_at"),
         }
 
 
