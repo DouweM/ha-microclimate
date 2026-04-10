@@ -10,7 +10,7 @@ from .client import MicroclimateClient
 from .const import CONF_API_URL, DOMAIN
 from .coordinator import MicroclimateCoordinator
 
-PLATFORMS = [Platform.WEATHER, Platform.SENSOR]
+PLATFORMS = [Platform.WEATHER, Platform.SENSOR, Platform.BUTTON]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

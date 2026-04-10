@@ -23,58 +23,268 @@ async def async_setup_entry(
     coordinator: MicroclimateCoordinator = entry.runtime_data
     async_add_entities([
         MicroclimateMAESensor(coordinator),
+        MicroclimateBiasSensor(coordinator),
+        MicroclimateMAE1hSensor(coordinator),
+        MicroclimateMAE12hSensor(coordinator),
+        MicroclimateBias12hSensor(coordinator),
+        MicroclimateTotalPairsSensor(coordinator),
         MicroclimateSourcesSensor(coordinator),
+        MicroclimateTopSourceSensor(coordinator),
+        MicroclimateCalibrationStatusSensor(coordinator),
     ])
 
 
-class MicroclimateMAESensor(CoordinatorEntity[MicroclimateCoordinator], SensorEntity):
-    """Sensor showing the ensemble's current MAE (accuracy)."""
+class _MicroclimateSensor(CoordinatorEntity[MicroclimateCoordinator], SensorEntity):
+    """Base class for Microclimate sensors."""
 
     _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: MicroclimateCoordinator, suffix: str) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{DOMAIN}_{coordinator.client.unique_id}_{suffix}"
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, coordinator.client.unique_id)},
+        }
+
+    def _accuracy(self) -> dict | None:
+        return self.coordinator.data.accuracy
+
+    def _status(self) -> dict | None:
+        return self.coordinator.data.status
+
+    def _horizon_bucket(self, label: str) -> dict | None:
+        acc = self._accuracy()
+        if not acc or "by_horizon" not in acc:
+            return None
+        for bucket in acc["by_horizon"]:
+            if bucket.get("horizon") == label:
+                return bucket
+        return None
+
+
+class MicroclimateMAESensor(_MicroclimateSensor):
+    """Overall ensemble MAE."""
+
     _attr_name = "Forecast MAE"
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:target"
 
     def __init__(self, coordinator: MicroclimateCoordinator) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{DOMAIN}_{coordinator.client.unique_id}_mae"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.client.unique_id)},
-        }
+        super().__init__(coordinator, "mae")
 
     @property
     def native_value(self) -> float | None:
-        """Return the current MAE."""
-        accuracy = self.coordinator.data.accuracy
-        if accuracy and "mae" in accuracy:
-            return accuracy["mae"]
-        return None
+        acc = self._accuracy()
+        return acc["mae"] if acc and "mae" in acc else None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        acc = self._accuracy()
+        if not acc:
+            return None
+        return {
+            "rmse": acc.get("rmse"),
+            "total_pairs": acc.get("total_pairs"),
+        }
 
 
-class MicroclimateSourcesSensor(CoordinatorEntity[MicroclimateCoordinator], SensorEntity):
-    """Sensor showing the number of active forecast sources."""
+class MicroclimateBiasSensor(_MicroclimateSensor):
+    """Overall ensemble bias."""
 
-    _attr_has_entity_name = True
-    _attr_name = "Active Sources"
+    _attr_name = "Forecast Bias"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:weather-cloudy-arrow-right"
+    _attr_icon = "mdi:swap-vertical"
 
     def __init__(self, coordinator: MicroclimateCoordinator) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{DOMAIN}_{coordinator.client.unique_id}_sources"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.client.unique_id)},
-        }
+        super().__init__(coordinator, "bias")
+
+    @property
+    def native_value(self) -> float | None:
+        acc = self._accuracy()
+        return acc["bias"] if acc and "bias" in acc else None
+
+
+class MicroclimateMAE1hSensor(_MicroclimateSensor):
+    """MAE for 0-1h horizon (nowcast accuracy)."""
+
+    _attr_name = "Forecast MAE 0-1h"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:clock-fast"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "mae_1h")
+
+    @property
+    def native_value(self) -> float | None:
+        bucket = self._horizon_bucket("0-1h")
+        return bucket["mae"] if bucket else None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        bucket = self._horizon_bucket("0-1h")
+        if not bucket:
+            return None
+        return {"bias": bucket.get("bias"), "samples": bucket.get("samples")}
+
+
+class MicroclimateMAE12hSensor(_MicroclimateSensor):
+    """MAE for 12-24h horizon."""
+
+    _attr_name = "Forecast MAE 12-24h"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:clock-outline"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "mae_12h")
+
+    @property
+    def native_value(self) -> float | None:
+        bucket = self._horizon_bucket("12-24h")
+        return bucket["mae"] if bucket else None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        bucket = self._horizon_bucket("12-24h")
+        if not bucket:
+            return None
+        return {"bias": bucket.get("bias"), "samples": bucket.get("samples")}
+
+
+class MicroclimateBias12hSensor(_MicroclimateSensor):
+    """Bias for 12-24h horizon."""
+
+    _attr_name = "Forecast Bias 12-24h"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:swap-vertical"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "bias_12h")
+
+    @property
+    def native_value(self) -> float | None:
+        bucket = self._horizon_bucket("12-24h")
+        return bucket["bias"] if bucket else None
+
+
+class MicroclimateTotalPairsSensor(_MicroclimateSensor):
+    """Total forecast-observation pairs tracked."""
+
+    _attr_name = "Tracked Pairs"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_icon = "mdi:counter"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "total_pairs")
 
     @property
     def native_value(self) -> int | None:
-        """Return the number of loaded regression models."""
-        status = self.coordinator.data.status
+        acc = self._accuracy()
+        return acc["total_pairs"] if acc and "total_pairs" in acc else None
+
+
+class MicroclimateSourcesSensor(_MicroclimateSensor):
+    """Number of active forecast sources with regression models."""
+
+    _attr_name = "Active Sources"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:weather-cloudy-arrow-right"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "sources")
+
+    @property
+    def native_value(self) -> int | None:
+        status = self._status()
         if status and "regression_loaded" in status:
             return len(status["regression_loaded"])
         return None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        status = self._status()
+        if not status:
+            return None
+        attrs = {}
+        if "regression_loaded" in status:
+            attrs["regression_sources"] = status["regression_loaded"]
+        if "precip_calibration_loaded" in status:
+            attrs["precip_calibration_sources"] = status["precip_calibration_loaded"]
+        return attrs if attrs else None
+
+
+class MicroclimateTopSourceSensor(_MicroclimateSensor):
+    """The source currently receiving the highest ensemble weight."""
+
+    _attr_name = "Top Source"
+    _attr_icon = "mdi:trophy"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "top_source")
+
+    @property
+    def native_value(self) -> str | None:
+        # Source weights come from the ensemble endpoint via coordinator
+        status = self._status()
+        if not status:
+            return None
+        models = status.get("regression_models", {})
+        if not models:
+            return None
+        # Find source with lowest CV MAE
+        best = min(models.items(), key=lambda x: x[1].get("cv_mae", 999))
+        return best[0]
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        status = self._status()
+        if not status:
+            return None
+        models = status.get("regression_models", {})
+        if not models:
+            return None
+        return {
+            name: round(info.get("cv_mae", 0), 2)
+            for name, info in sorted(models.items(), key=lambda x: x[1].get("cv_mae", 999))
+        }
+
+
+class MicroclimateCalibrationStatusSensor(_MicroclimateSensor):
+    """Background task status (calibration, backfill, etc)."""
+
+    _attr_name = "Calibration Status"
+    _attr_icon = "mdi:cog-sync"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "calibration_status")
+
+    @property
+    def native_value(self) -> str | None:
+        status = self._status()
+        if not status:
+            return None
+        bg = status.get("background_task", {})
+        if isinstance(bg, str):
+            return bg
+        return bg.get("state", "unknown")
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        status = self._status()
+        if not status:
+            return None
+        bg = status.get("background_task", {})
+        if isinstance(bg, str):
+            return None
+        attrs = {}
+        if "task" in bg:
+            attrs["task"] = bg["task"]
+        if "full" in bg:
+            attrs["full"] = bg["full"]
+        return attrs if attrs else None
