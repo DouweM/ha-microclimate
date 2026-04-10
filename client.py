@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -13,10 +16,10 @@ class MicroclimateData:
     """Parsed data from the Microclimate API."""
 
     current: dict[str, Any]
-    hourly: list[dict[str, Any]]
-    daily: list[dict[str, Any]]
-    accuracy: dict[str, Any] | None
-    status: dict[str, Any] | None
+    hourly: list[dict[str, Any]] = field(default_factory=list)
+    daily: list[dict[str, Any]] = field(default_factory=list)
+    accuracy: dict[str, Any] | None = None
+    status: dict[str, Any] | None = None
     sources: list[dict[str, Any]] | None = None
     ensemble_weights: dict[str, float] | None = None
 
@@ -40,7 +43,7 @@ class MicroclimateClient:
 
     async def _get_session(self) -> httpx.AsyncClient:
         if self._session is None:
-            self._session = httpx.AsyncClient(timeout=30.0, verify=False)
+            self._session = httpx.AsyncClient(timeout=60.0, verify=False)
         return self._session
 
     async def close(self) -> None:
@@ -56,55 +59,41 @@ class MicroclimateClient:
         resp.raise_for_status()
         return True
 
+    async def _get_json(self, path: str) -> Any | None:
+        """Fetch JSON from a path, returning None on error."""
+        try:
+            session = await self._get_session()
+            resp = await session.get(f"{self._api_url}{path}")
+            if resp.status_code == 200:
+                return resp.json()
+        except (httpx.HTTPError, httpx.TimeoutException):
+            _LOGGER.debug("Failed to fetch %s", path)
+        return None
+
     async def fetch_data(self) -> MicroclimateData:
-        """Fetch all data from the Microclimate API."""
+        """Fetch all data from the Microclimate API.
+
+        Only current conditions are required; everything else degrades gracefully
+        so the integration stays available during calibration or slow responses.
+        """
         session = await self._get_session()
 
-        # Fetch current + hourly + daily in parallel-ish
+        # Current conditions — required
         current_resp = await session.get(f"{self._api_url}/api/weather/current")
         current_resp.raise_for_status()
         current = current_resp.json()
 
-        hourly_resp = await session.get(f"{self._api_url}/api/weather/hourly")
-        hourly_resp.raise_for_status()
-        hourly = hourly_resp.json()
-
-        daily_resp = await session.get(f"{self._api_url}/api/weather/daily")
-        daily_resp.raise_for_status()
-        daily = daily_resp.json()
-
-        # Accuracy and status are optional
-        accuracy = None
-        try:
-            acc_resp = await session.get(f"{self._api_url}/api/accuracy")
-            if acc_resp.status_code == 200:
-                accuracy = acc_resp.json()
-        except httpx.HTTPError:
-            pass
-
-        status = None
-        try:
-            status_resp = await session.get(f"{self._api_url}/api/status")
-            if status_resp.status_code == 200:
-                status = status_resp.json()
-        except httpx.HTTPError:
-            pass
-
-        sources = None
-        try:
-            sources_resp = await session.get(f"{self._api_url}/api/sources")
-            if sources_resp.status_code == 200:
-                sources = sources_resp.json()
-        except httpx.HTTPError:
-            pass
+        # Everything else is best-effort
+        hourly = await self._get_json("/api/weather/hourly") or []
+        daily = await self._get_json("/api/weather/daily") or []
+        accuracy = await self._get_json("/api/accuracy")
+        status = await self._get_json("/api/status")
+        sources = await self._get_json("/api/sources")
 
         ensemble_weights = None
-        try:
-            ens_resp = await session.get(f"{self._api_url}/api/weather/ensemble")
-            if ens_resp.status_code == 200:
-                ensemble_weights = ens_resp.json().get("source_weights")
-        except httpx.HTTPError:
-            pass
+        ens = await self._get_json("/api/weather/ensemble")
+        if ens:
+            ensemble_weights = ens.get("source_weights")
 
         return MicroclimateData(
             current=current,
