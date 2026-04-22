@@ -22,7 +22,7 @@ async def async_setup_entry(
     """Set up Microclimate diagnostic sensors."""
     coordinator: MicroclimateCoordinator = entry.runtime_data
     entities: list[SensorEntity] = [
-        MicroclimateMAESensor(coordinator),
+        MicroclimateMAE7dSensor(coordinator),
         MicroclimateBiasSensor(coordinator),
         MicroclimateMAE1hSensor(coordinator),
         MicroclimateMAE12hSensor(coordinator),
@@ -82,31 +82,42 @@ class _MicroclimateSensor(CoordinatorEntity[MicroclimateCoordinator], SensorEnti
         return None
 
 
-class MicroclimateMAESensor(_MicroclimateSensor):
-    """Overall ensemble MAE."""
+class MicroclimateMAE7dSensor(_MicroclimateSensor):
+    """Rolling 7-day ensemble MAE — shows recent forecast accuracy."""
 
-    _attr_name = "Forecast MAE"
+    _attr_name = "Forecast MAE (7d)"
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:target"
 
     def __init__(self, coordinator: MicroclimateCoordinator) -> None:
-        super().__init__(coordinator, "mae")
+        super().__init__(coordinator, "mae_7d")
 
     @property
     def native_value(self) -> float | None:
         acc = self._accuracy()
-        return acc["mae"] if acc and "mae" in acc else None
+        if not acc:
+            return None
+        period = acc.get("by_period", {}).get("7d")
+        if period:
+            return period["mae"]
+        # Fall back to overall MAE if windowed data not available yet
+        return acc.get("mae")
 
     @property
     def extra_state_attributes(self) -> dict | None:
         acc = self._accuracy()
         if not acc:
             return None
-        return {
-            "rmse": acc.get("rmse"),
-            "total_pairs": acc.get("total_pairs"),
-        }
+        periods = acc.get("by_period", {})
+        attrs: dict = {}
+        for label in ("24h", "7d", "30d"):
+            p = periods.get(label)
+            if p:
+                attrs[f"mae_{label}"] = p["mae"]
+                attrs[f"bias_{label}"] = p["bias"]
+        attrs["total_pairs"] = acc.get("total_pairs")
+        return attrs if attrs else None
 
 
 class MicroclimateBiasSensor(_MicroclimateSensor):
