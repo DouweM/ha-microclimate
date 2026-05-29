@@ -22,6 +22,7 @@ class MicroclimateData:
     status: dict[str, Any] | None = None
     sources: list[dict[str, Any]] | None = None
     ensemble_weights: dict[str, float] | None = None
+    nowcast: dict[str, Any] | None = None
 
 
 class MicroclimateClient:
@@ -89,6 +90,7 @@ class MicroclimateClient:
         accuracy = await self._get_json("/api/accuracy")
         status = await self._get_json("/api/status")
         sources = await self._get_json("/api/sources")
+        nowcast = await self._get_json("/api/weather/nowcast")
 
         ensemble_weights = None
         ens = await self._get_json("/api/weather/ensemble")
@@ -103,4 +105,5 @@ class MicroclimateClient:
             status=status,
             sources=sources,
             ensemble_weights=ensemble_weights,
+            nowcast=nowcast,
         )

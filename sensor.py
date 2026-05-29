@@ -31,6 +31,8 @@ async def async_setup_entry(
         MicroclimateSourcesSensor(coordinator),
         MicroclimateTopSourceSensor(coordinator),
         MicroclimateCalibrationStatusSensor(coordinator),
+        MicroclimateMinutesUntilRainSensor(coordinator),
+        MicroclimateNowcastHeadlineSensor(coordinator),
     ]
 
     # Per-source sensors (one set of entities per forecast source, individually graphable)
@@ -267,6 +269,61 @@ class MicroclimateTopSourceSensor(_MicroclimateSensor):
             return None
         best = min(models.items(), key=lambda x: x[1].get("cv_mae", 999))
         return best[0]
+
+
+class MicroclimateMinutesUntilRainSensor(_MicroclimateSensor):
+    """Minutes until rain starts (from blended minutely nowcast). None when no rain expected."""
+
+    _attr_name = "Minutes until rain"
+    _attr_native_unit_of_measurement = "min"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:weather-pouring"
+    # Not a diagnostic — this is user-facing
+    _attr_entity_category = None
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "minutes_until_rain")
+
+    @property
+    def native_value(self) -> int | None:
+        nc = self.coordinator.data.nowcast
+        if not nc:
+            return None
+        return nc.get("minutes_until_rain")
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        nc = self.coordinator.data.nowcast
+        if not nc:
+            return None
+        attrs: dict = {}
+        if nc.get("sources"):
+            attrs["sources"] = nc["sources"]
+        if nc.get("generated_at"):
+            attrs["generated_at"] = nc["generated_at"]
+        # Surface the next 60 min so cards/automations can graph intensity
+        minutes = nc.get("minutes") or []
+        if minutes:
+            attrs["minutes"] = minutes
+        return attrs if attrs else None
+
+
+class MicroclimateNowcastHeadlineSensor(_MicroclimateSensor):
+    """Human-readable nowcast headline, e.g. "Rain expected in ~12 min"."""
+
+    _attr_name = "Rain headline"
+    _attr_icon = "mdi:cloud-alert-outline"
+    _attr_entity_category = None
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "nowcast_headline")
+
+    @property
+    def native_value(self) -> str | None:
+        nc = self.coordinator.data.nowcast
+        if not nc:
+            return None
+        return nc.get("headline")
 
 
 class _MicroclimateSourceSensor(_MicroclimateSensor):
