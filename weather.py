@@ -97,6 +97,8 @@ class MicroclimateWeather(CoordinatorEntity[MicroclimateCoordinator], WeatherEnt
                     native_precipitation=h.get("precipitation_amount"),
                     precipitation_probability=h.get("precipitation_probability"),
                     condition=h.get("condition"),
+                    cloud_coverage=h.get("cloud_cover"),
+                    native_dew_point=h.get("dew_point"),
                 )
             )
         return forecasts
