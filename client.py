@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -9,6 +10,11 @@ from typing import Any
 import httpx
 
 _LOGGER = logging.getLogger(__name__)
+
+# Per-request timeout for best-effort endpoints. Some (notably /api/accuracy on
+# 1y data) can take minutes when the cache is cold. We don't want those to
+# block our entire update cycle.
+_BEST_EFFORT_TIMEOUT_S = 15.0
 
 
 @dataclass
@@ -60,15 +66,15 @@ class MicroclimateClient:
         resp.raise_for_status()
         return True
 
-    async def _get_json(self, path: str) -> Any | None:
-        """Fetch JSON from a path, returning None on error."""
+    async def _get_json(self, path: str, *, timeout: float | None = None) -> Any | None:
+        """Fetch JSON from a path, returning None on error or timeout."""
         try:
             session = await self._get_session()
-            resp = await session.get(f"{self._api_url}{path}")
+            resp = await session.get(f"{self._api_url}{path}", timeout=timeout)
             if resp.status_code == 200:
                 return resp.json()
-        except (httpx.HTTPError, httpx.TimeoutException):
-            _LOGGER.debug("Failed to fetch %s", path)
+        except (httpx.HTTPError, httpx.TimeoutException) as err:
+            _LOGGER.debug("Failed to fetch %s: %s", path, err)
         return None
 
     async def fetch_data(self) -> MicroclimateData:
@@ -76,34 +82,37 @@ class MicroclimateClient:
 
         Only current conditions are required; everything else degrades gracefully
         so the integration stays available during calibration or slow responses.
+        Best-effort endpoints are fetched in parallel with a short per-request
+        timeout — a single slow endpoint (e.g. /api/accuracy on cold cache)
+        will not block the whole cycle.
         """
         session = await self._get_session()
 
-        # Current conditions — required
+        # Current conditions — required, blocking
         current_resp = await session.get(f"{self._api_url}/api/weather/current")
         current_resp.raise_for_status()
         current = current_resp.json()
 
-        # Everything else is best-effort
-        hourly = await self._get_json("/api/weather/hourly") or []
-        daily = await self._get_json("/api/weather/daily") or []
-        accuracy = await self._get_json("/api/accuracy")
-        status = await self._get_json("/api/status")
-        sources = await self._get_json("/api/sources")
-        nowcast = await self._get_json("/api/weather/nowcast")
+        # Everything else is best-effort — fetch concurrently with a timeout
+        hourly_t, daily_t, accuracy_t, status_t, sources_t, nowcast_t, ensemble_t = await asyncio.gather(
+            self._get_json("/api/weather/hourly", timeout=_BEST_EFFORT_TIMEOUT_S),
+            self._get_json("/api/weather/daily", timeout=_BEST_EFFORT_TIMEOUT_S),
+            self._get_json("/api/accuracy", timeout=_BEST_EFFORT_TIMEOUT_S),
+            self._get_json("/api/status", timeout=_BEST_EFFORT_TIMEOUT_S),
+            self._get_json("/api/sources", timeout=_BEST_EFFORT_TIMEOUT_S),
+            self._get_json("/api/weather/nowcast", timeout=_BEST_EFFORT_TIMEOUT_S),
+            self._get_json("/api/weather/ensemble", timeout=_BEST_EFFORT_TIMEOUT_S),
+        )
 
-        ensemble_weights = None
-        ens = await self._get_json("/api/weather/ensemble")
-        if ens:
-            ensemble_weights = ens.get("source_weights")
+        ensemble_weights = ensemble_t.get("source_weights") if ensemble_t else None
 
         return MicroclimateData(
             current=current,
-            hourly=hourly,
-            daily=daily,
-            accuracy=accuracy,
-            status=status,
-            sources=sources,
+            hourly=hourly_t or [],
+            daily=daily_t or [],
+            accuracy=accuracy_t,
+            status=status_t,
+            sources=sources_t,
             ensemble_weights=ensemble_weights,
-            nowcast=nowcast,
+            nowcast=nowcast_t,
         )
