@@ -31,15 +31,14 @@ async def async_setup_entry(
         MicroclimateSourcesSensor(coordinator),
         MicroclimateTopSourceSensor(coordinator),
         MicroclimateCalibrationStatusSensor(coordinator),
+        MicroclimateDailyHighCorrectionSensor(coordinator),
+        MicroclimateCalibrationAgeSensor(coordinator),
         MicroclimateMinutesUntilRainSensor(coordinator),
         MicroclimateNowcastHeadlineSensor(coordinator),
     ]
 
     # Per-source sensors (one set of entities per forecast source, individually graphable)
     source_names: set[str] = set()
-    status = coordinator.data.status
-    if status and "regression_models" in status:
-        source_names.update(status["regression_models"].keys())
     if coordinator.data.sources:
         source_names.update(s["name"] for s in coordinator.data.sources if "name" in s)
     if coordinator.data.ensemble_weights:
@@ -221,7 +220,7 @@ class MicroclimateTotalPairsSensor(_MicroclimateSensor):
 
 
 class MicroclimateSourcesSensor(_MicroclimateSensor):
-    """Number of active forecast sources with regression models."""
+    """Number of active calibrated forecast sources."""
 
     _attr_name = "Active Sources"
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -232,20 +231,19 @@ class MicroclimateSourcesSensor(_MicroclimateSensor):
 
     @property
     def native_value(self) -> int | None:
-        status = self._status()
-        if status and "regression_loaded" in status:
-            return len(status["regression_loaded"])
+        sources = self.coordinator.data.sources
+        if sources is not None:
+            return len(sources)
         return None
 
     @property
     def extra_state_attributes(self) -> dict | None:
-        status = self._status()
-        if not status:
-            return None
         attrs = {}
-        if "regression_loaded" in status:
-            attrs["regression_sources"] = status["regression_loaded"]
-        if "precip_calibration_loaded" in status:
+        sources = self.coordinator.data.sources
+        if sources:
+            attrs["sources"] = [s["name"] for s in sources if "name" in s]
+        status = self._status()
+        if status and "precip_calibration_loaded" in status:
             attrs["precip_calibration_sources"] = status["precip_calibration_loaded"]
         return attrs if attrs else None
 
@@ -261,14 +259,17 @@ class MicroclimateTopSourceSensor(_MicroclimateSensor):
 
     @property
     def native_value(self) -> str | None:
-        status = self._status()
-        if not status:
+        weights = self.coordinator.data.ensemble_weights
+        if not weights:
             return None
-        models = status.get("regression_models", {})
-        if not models:
+        return max(weights.items(), key=lambda x: x[1])[0]
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        weights = self.coordinator.data.ensemble_weights
+        if not weights:
             return None
-        best = min(models.items(), key=lambda x: x[1].get("cv_mae", 999))
-        return best[0]
+        return {"weight": round(max(weights.values()) * 100, 1)}
 
 
 class MicroclimateMinutesUntilRainSensor(_MicroclimateSensor):
@@ -343,13 +344,6 @@ class _MicroclimateSourceSensor(_MicroclimateSensor):
                 return s
         return None
 
-    def _regression_info(self) -> dict | None:
-        """Get this source's regression model info from /api/status."""
-        status = self._status()
-        if not status:
-            return None
-        return status.get("regression_models", {}).get(self._source_name)
-
 
 class MicroclimateSourceMAESensor(_MicroclimateSourceSensor):
     """Per-source MAE."""
@@ -365,11 +359,7 @@ class MicroclimateSourceMAESensor(_MicroclimateSourceSensor):
     @property
     def native_value(self) -> float | None:
         info = self._source_info()
-        if info and info.get("avg_mae") is not None:
-            return info["avg_mae"]
-        # Fall back to regression CV MAE
-        reg = self._regression_info()
-        return reg.get("cv_mae") if reg else None
+        return info["avg_mae"] if info and info.get("avg_mae") is not None else None
 
 
 class MicroclimateSourceBiasSensor(_MicroclimateSourceSensor):
@@ -454,6 +444,81 @@ class MicroclimateCalibrationStatusSensor(_MicroclimateSensor):
         attrs = {}
         if "task" in bg:
             attrs["task"] = bg["task"]
-        if "full" in bg:
-            attrs["full"] = bg["full"]
         return attrs if attrs else None
+
+
+class MicroclimateDailyHighCorrectionSensor(_MicroclimateSensor):
+    """Learned daily-high correction (clear-sky bucket, falling back to all-conditions)."""
+
+    _attr_name = "Daily High Correction"
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:thermometer-chevron-up"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "daily_high_correction")
+
+    def _offsets(self) -> dict | None:
+        status = self._status()
+        if not status:
+            return None
+        calibration = status.get("calibration")
+        if not isinstance(calibration, dict):
+            return None
+        return calibration.get("daily_max_offsets")
+
+    @property
+    def native_value(self) -> float | None:
+        offsets = self._offsets()
+        if not offsets:
+            return None
+        bucket = offsets.get("clear") or offsets.get("all")
+        if not bucket:
+            return None
+        return bucket.get("offset_c")
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        offsets = self._offsets()
+        if not offsets:
+            return None
+        attrs: dict = {}
+        for label, bucket in offsets.items():
+            if isinstance(bucket, dict) and bucket.get("offset_c") is not None:
+                attrs[f"offset_{label}"] = bucket["offset_c"]
+                attrs[f"samples_{label}"] = bucket.get("n")
+        return attrs if attrs else None
+
+
+class MicroclimateCalibrationAgeSensor(_MicroclimateSensor):
+    """Hours since the rolling bias tables were last recomputed."""
+
+    _attr_name = "Calibration Age"
+    _attr_native_unit_of_measurement = "h"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:clock-check-outline"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "calibration_age")
+
+    @property
+    def native_value(self) -> float | None:
+        status = self._status()
+        if not status:
+            return None
+        calibration = status.get("calibration")
+        if not isinstance(calibration, dict):
+            return None
+        return calibration.get("weights_age_hours")
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        status = self._status()
+        if not status:
+            return None
+        calibration = status.get("calibration")
+        if not isinstance(calibration, dict):
+            return None
+        if calibration.get("bias_window_days") is None:
+            return None
+        return {"bias_window_days": calibration["bias_window_days"]}

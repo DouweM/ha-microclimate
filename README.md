@@ -28,7 +28,24 @@ The integration is configured through the UI. You only need the URL of your runn
 
 - `weather.microclimate` -- Current conditions from your PWS + calibrated hourly and daily forecasts
 
+### Sensors
+
+- `sensor.microclimate_minutes_until_rain` -- Minutes until rain starts, from the blended minutely nowcast
+- `sensor.microclimate_rain_headline` -- Human-readable nowcast headline, e.g. "Rain expected in ~12 min"
+
 ### Sensors (diagnostic)
 
-- `sensor.microclimate_forecast_mae` -- Current ensemble forecast accuracy (MAE in degrees C)
+- `sensor.microclimate_forecast_mae_7d` -- Rolling 7-day ensemble forecast accuracy (MAE in degrees C), plus 0-1h and 12-24h horizon variants
+- `sensor.microclimate_forecast_bias` -- Overall ensemble bias (degrees C)
 - `sensor.microclimate_active_sources` -- Number of calibrated forecast sources
+- `sensor.microclimate_top_source` -- The source currently receiving the highest ensemble weight
+- `sensor.microclimate_daily_high_correction` -- Learned daily-high correction (clear-sky bucket, degrees C)
+- `sensor.microclimate_calibration_age` -- Hours since the rolling bias tables were last recomputed
+- `sensor.microclimate_calibration_status` -- Background task status (calibration, backfill)
+- Per-source `MAE`, `Bias`, `Weight`, and `Samples` sensors for each forecast source
+
+### Buttons
+
+- `button.microclimate_collect_now` -- Trigger a data collection cycle
+- `button.microclimate_calibrate_quick` / `button.microclimate_calibrate_full` -- Trigger recalibration (both run the same full calibration on current backends)
+- `button.microclimate_backfill` -- Trigger a historical data backfill

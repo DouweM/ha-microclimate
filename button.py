@@ -66,7 +66,7 @@ class MicroclimateCollectButton(_MicroclimateButton):
 
 
 class MicroclimateCalibrateButton(_MicroclimateButton):
-    """Trigger bias table recalibration (fast)."""
+    """Trigger recalibration (rolling bias tables + precip calibration)."""
 
     _attr_name = "Calibrate (Quick)"
     _attr_icon = "mdi:tune"
@@ -75,16 +75,16 @@ class MicroclimateCalibrateButton(_MicroclimateButton):
         super().__init__(coordinator, "calibrate")
 
     async def async_press(self) -> None:
-        """Trigger quick calibration (bias tables only)."""
+        """Trigger calibration."""
         session = await self.coordinator.client._get_session()
         resp = await session.post(f"{self.coordinator.client.api_url}/api/calibrate")
         resp.raise_for_status()
-        _LOGGER.info("Microclimate quick calibration triggered")
+        _LOGGER.info("Microclimate calibration triggered")
         await self.coordinator.async_request_refresh()
 
 
 class MicroclimateCalibrateFullButton(_MicroclimateButton):
-    """Trigger full recalibration (bias tables + regression models)."""
+    """Trigger recalibration (same as quick; kept for compatibility with older setups)."""
 
     _attr_name = "Calibrate (Full)"
     _attr_icon = "mdi:cog-sync"
@@ -93,14 +93,14 @@ class MicroclimateCalibrateFullButton(_MicroclimateButton):
         super().__init__(coordinator, "calibrate_full")
 
     async def async_press(self) -> None:
-        """Trigger full calibration."""
+        """Trigger calibration (the backend runs the same full calibration either way)."""
         session = await self.coordinator.client._get_session()
         resp = await session.post(
             f"{self.coordinator.client.api_url}/api/calibrate",
             params={"full": "true"},
         )
         resp.raise_for_status()
-        _LOGGER.info("Microclimate full calibration triggered")
+        _LOGGER.info("Microclimate calibration triggered")
         await self.coordinator.async_request_refresh()
 
 
