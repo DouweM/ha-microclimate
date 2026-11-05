@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import CONCENTRATION_MICROGRAMS_PER_CUBIC_METER, PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -35,6 +35,13 @@ async def async_setup_entry(
         MicroclimateCalibrationAgeSensor(coordinator),
         MicroclimateMinutesUntilRainSensor(coordinator),
         MicroclimateNowcastHeadlineSensor(coordinator),
+        MicroclimateAQISensor(coordinator),
+        MicroclimateAirCategorySensor(coordinator),
+        MicroclimatePollutantSensor(coordinator, "pm2_5", "PM2.5", SensorDeviceClass.PM25),
+        MicroclimatePollutantSensor(coordinator, "pm10", "PM10", SensorDeviceClass.PM10),
+        MicroclimatePollutantSensor(coordinator, "o3", "Ozone", SensorDeviceClass.OZONE),
+        MicroclimatePollutantSensor(coordinator, "no2", "NO2", SensorDeviceClass.NITROGEN_DIOXIDE),
+        MicroclimateOvernightRainRiskSensor(coordinator),
     ]
 
     # Per-source sensors (one set of entities per forecast source, individually graphable)
@@ -325,6 +332,109 @@ class MicroclimateNowcastHeadlineSensor(_MicroclimateSensor):
         if not nc:
             return None
         return nc.get("headline")
+
+
+class _MicroclimateAirSensor(_MicroclimateSensor):
+    """Base class for air-quality sensors: a regional model estimate, not a local measurement."""
+
+    _attr_entity_category = None
+
+    def _current(self) -> dict | None:
+        air = self.coordinator.data.air
+        return air.get("current") if air else None
+
+
+class MicroclimateAQISensor(_MicroclimateAirSensor):
+    """US EPA air quality index, with the next day's peak as attributes."""
+
+    _attr_name = "Air quality index"
+    _attr_device_class = SensorDeviceClass.AQI
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "air_quality_index")
+
+    @property
+    def native_value(self) -> int | None:
+        current = self._current()
+        return current.get("aqi") if current else None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        air = self.coordinator.data.air
+        if not air:
+            return None
+        peak = air.get("peak_24h") or {}
+        current = air.get("current") or {}
+        return {
+            "provider": air.get("provider"),
+            "dominant_pollutant": current.get("dominant"),
+            "peak_24h": peak.get("aqi"),
+            "peak_24h_at": peak.get("timestamp"),
+            "peak_24h_category": peak.get("category"),
+        }
+
+
+class MicroclimateAirCategorySensor(_MicroclimateAirSensor):
+    """US EPA category name, e.g. "Moderate"."""
+
+    _attr_name = "Air quality"
+    _attr_icon = "mdi:air-filter"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "air_quality_category")
+
+    @property
+    def native_value(self) -> str | None:
+        current = self._current()
+        return current.get("category") if current else None
+
+
+class MicroclimatePollutantSensor(_MicroclimateAirSensor):
+    """One pollutant's concentration."""
+
+    _attr_native_unit_of_measurement = CONCENTRATION_MICROGRAMS_PER_CUBIC_METER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self, coordinator: MicroclimateCoordinator, key: str, name: str, device_class: SensorDeviceClass
+    ) -> None:
+        super().__init__(coordinator, f"pollutant_{key}")
+        self._key = key
+        self._attr_name = name
+        self._attr_device_class = device_class
+
+    @property
+    def native_value(self) -> float | None:
+        current = self._current()
+        components = current.get("components") if current else None
+        return components.get(self._key) if components else None
+
+
+class MicroclimateOvernightRainRiskSensor(_MicroclimateSensor):
+    """Learned overnight-rain risk from /api/roof, with its verdict and reasoning as attributes."""
+
+    _attr_name = "Overnight rain risk"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:weather-night-partly-cloudy"
+    _attr_entity_category = None
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "overnight_rain_risk")
+
+    @property
+    def native_value(self) -> float | None:
+        roof = self.coordinator.data.roof
+        return roof.get("risk_pct") if roof else None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        roof = self.coordinator.data.roof
+        if not roof:
+            return None
+        keys = ("safe", "verdict", "reason", "evening_humidity_pct", "calibrated")
+        return {key: roof.get(key) for key in keys}
 
 
 class _MicroclimateSourceSensor(_MicroclimateSensor):

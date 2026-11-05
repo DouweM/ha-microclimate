@@ -32,6 +32,10 @@ The integration is configured through the UI. You only need the URL of your runn
 
 - `sensor.microclimate_minutes_until_rain` -- Minutes until rain starts, from the blended minutely nowcast
 - `sensor.microclimate_rain_headline` -- Human-readable nowcast headline, e.g. "Rain expected in ~12 min"
+- `sensor.microclimate_air_quality_index` -- US EPA AQI from a regional air-quality model, with the next 24 hours' peak as attributes
+- `sensor.microclimate_air_quality` -- AQI category, e.g. "Moderate"
+- `sensor.microclimate_pm2_5`, `_pm10`, `_ozone`, `_no2` -- Modelled pollutant concentrations
+- `sensor.microclimate_overnight_rain_risk` -- Learned overnight-rain risk, with verdict and reasoning as attributes
 
 ### Sensors (diagnostic)
 
