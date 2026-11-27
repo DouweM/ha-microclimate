@@ -31,6 +31,7 @@ class MicroclimateData:
     nowcast: dict[str, Any] | None = None
     air: dict[str, Any] | None = None
     roof: dict[str, Any] | None = None
+    alerts: dict[str, Any] | None = None
 
 
 class MicroclimateClient:
@@ -96,7 +97,7 @@ class MicroclimateClient:
         current = current_resp.json()
 
         # Everything else is best-effort — fetch concurrently with a timeout
-        hourly_t, daily_t, accuracy_t, status_t, sources_t, nowcast_t, ensemble_t, air_t, roof_t = await asyncio.gather(
+        hourly_t, daily_t, accuracy_t, status_t, sources_t, nowcast_t, ensemble_t, air_t, roof_t, alerts_t = await asyncio.gather(
             self._get_json("/api/weather/hourly", timeout=_BEST_EFFORT_TIMEOUT_S),
             self._get_json("/api/weather/daily", timeout=_BEST_EFFORT_TIMEOUT_S),
             self._get_json("/api/accuracy", timeout=_BEST_EFFORT_TIMEOUT_S),
@@ -106,6 +107,7 @@ class MicroclimateClient:
             self._get_json("/api/weather/ensemble", timeout=_BEST_EFFORT_TIMEOUT_S),
             self._get_json("/api/air", timeout=_BEST_EFFORT_TIMEOUT_S),
             self._get_json("/api/roof", timeout=_BEST_EFFORT_TIMEOUT_S),
+            self._get_json("/api/alerts", timeout=_BEST_EFFORT_TIMEOUT_S),
         )
 
         ensemble_weights = ensemble_t.get("source_weights") if ensemble_t else None
@@ -121,4 +123,5 @@ class MicroclimateClient:
             nowcast=nowcast_t,
             air=air_t,
             roof=roof_t,
+            alerts=alerts_t,
         )

@@ -42,6 +42,7 @@ async def async_setup_entry(
         MicroclimatePollutantSensor(coordinator, "o3", "Ozone", SensorDeviceClass.OZONE),
         MicroclimatePollutantSensor(coordinator, "no2", "NO2", SensorDeviceClass.NITROGEN_DIOXIDE),
         MicroclimateOvernightRainRiskSensor(coordinator),
+        MicroclimateAlertsSensor(coordinator),
     ]
 
     # Per-source sensors (one set of entities per forecast source, individually graphable)
@@ -435,6 +436,48 @@ class MicroclimateOvernightRainRiskSensor(_MicroclimateSensor):
             return None
         keys = ("safe", "verdict", "reason", "evening_humidity_pct", "calibrated")
         return {key: roof.get(key) for key in keys}
+
+
+class MicroclimateAlertsSensor(_MicroclimateSensor):
+    """Number of official weather alerts in force at the station (CAP feeds, /api/alerts).
+
+    Attributes carry the most severe one's details and the full list, so an automation can
+    trigger on the count rising or on `highest_severity`.
+    """
+
+    _attr_name = "Weather alerts"
+    _attr_icon = "mdi:alert"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = None
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "weather_alerts")
+
+    @property
+    def available(self) -> bool:
+        alerts = self.coordinator.data.alerts if self.coordinator.data else None
+        return super().available and bool(alerts and alerts.get("enabled"))
+
+    @property
+    def native_value(self) -> int | None:
+        alerts = self.coordinator.data.alerts
+        return alerts.get("count") if alerts else None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        alerts = self.coordinator.data.alerts
+        if not alerts:
+            return None
+        items = alerts.get("alerts") or []
+        keys = ("event", "headline", "description", "instruction", "severity", "urgency", "onset", "expires", "sender", "web")
+        top = items[0] if items else {}
+        return {
+            "highest_severity": alerts.get("highest_severity"),
+            "headline": top.get("headline"),
+            "description": top.get("description"),
+            "expires": top.get("expires"),
+            "alerts": [{k: a.get(k) for k in keys} for a in items],
+        }
 
 
 class _MicroclimateSourceSensor(_MicroclimateSensor):
