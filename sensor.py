@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONCENTRATION_MICROGRAMS_PER_CUBIC_METER, PERCENTAGE, UnitOfTemperature
+from homeassistant.const import CONCENTRATION_MICROGRAMS_PER_CUBIC_METER, PERCENTAGE, UV_INDEX, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -43,6 +43,10 @@ async def async_setup_entry(
         MicroclimatePollutantSensor(coordinator, "no2", "NO2", SensorDeviceClass.NITROGEN_DIOXIDE),
         MicroclimateOvernightRainRiskSensor(coordinator),
         MicroclimateAlertsSensor(coordinator),
+        MicroclimateOfficialSensor(coordinator, "official_uv_index", "Official UV index", "uv_index", "mdi:sun-wireless"),
+        MicroclimateOfficialSensor(coordinator, "official_air_index", "Official air index", "air_index", "mdi:air-filter"),
+        MicroclimateOfficialSensor(coordinator, "hoy_no_circula", "Hoy No Circula", "hoy_no_circula", "mdi:car-off"),
+        MicroclimateContingencySensor(coordinator),
     ]
 
     # Per-source sensors (one set of entities per forecast source, individually graphable)
@@ -478,6 +482,76 @@ class MicroclimateAlertsSensor(_MicroclimateSensor):
             "expires": top.get("expires"),
             "alerts": [{k: a.get(k) for k in keys} for a in items],
         }
+
+
+class _MicroclimateOfficialBase(_MicroclimateSensor):
+    """Mexico City's official status from /api/official; unavailable where it is not enabled."""
+
+    _attr_entity_category = None
+
+    def _official(self) -> dict | None:
+        official = self.coordinator.data.official if self.coordinator.data else None
+        return official if official and official.get("enabled") else None
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._official() is not None
+
+
+class MicroclimateOfficialSensor(_MicroclimateOfficialBase):
+    """One field of /api/official: SIMAT's measured city UV index, its air index, or Hoy No Circula plates."""
+
+    def __init__(self, coordinator: MicroclimateCoordinator, suffix: str, name: str, key: str, icon: str) -> None:
+        super().__init__(coordinator, suffix)
+        self._key = key
+        self._attr_name = name
+        self._attr_icon = icon
+        if key == "uv_index":
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_native_unit_of_measurement = UV_INDEX
+
+    @property
+    def native_value(self) -> int | str | None:
+        official = self._official()
+        if not official:
+            return None
+        value = official.get(self._key)
+        if self._key == "hoy_no_circula":
+            return value or "none"
+        return value
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        official = self._official()
+        if self._key != "air_index" or not official:
+            return None
+        return {"risk": official.get("risk")}
+
+
+class MicroclimateContingencySensor(_MicroclimateOfficialBase):
+    """Environmental contingency (CAMe): "active" or "none", with the latest bulletin as attributes."""
+
+    _attr_name = "Environmental contingency"
+    _attr_icon = "mdi:smog"
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "environmental_contingency")
+
+    @property
+    def native_value(self) -> str | None:
+        official = self._official()
+        if not official:
+            return None
+        c = official.get("contingency")
+        return "active" if c and c.get("active") else "none"
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        official = self._official()
+        c = official.get("contingency") if official else None
+        if not c:
+            return None
+        return {k: c.get(k) for k in ("phase", "pollutant", "title", "date", "url")}
 
 
 class _MicroclimateSourceSensor(_MicroclimateSensor):
