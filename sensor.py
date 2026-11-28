@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONCENTRATION_MICROGRAMS_PER_CUBIC_METER, PERCENTAGE, UV_INDEX, UnitOfTemperature
+from homeassistant.const import CONCENTRATION_MICROGRAMS_PER_CUBIC_METER, PERCENTAGE, UV_INDEX, UnitOfLength, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -47,6 +47,8 @@ async def async_setup_entry(
         MicroclimateOfficialSensor(coordinator, "official_air_index", "Official air index", "air_index", "mdi:air-filter"),
         MicroclimateOfficialSensor(coordinator, "hoy_no_circula", "Hoy No Circula", "hoy_no_circula", "mdi:car-off"),
         MicroclimateContingencySensor(coordinator),
+        MicroclimateLightningSensor(coordinator),
+        MicroclimateLightningDistanceSensor(coordinator),
     ]
 
     # Per-source sensors (one set of entities per forecast source, individually graphable)
@@ -552,6 +554,73 @@ class MicroclimateContingencySensor(_MicroclimateOfficialBase):
         if not c:
             return None
         return {k: c.get(k) for k in ("phase", "pollutant", "title", "date", "url")}
+
+
+class _MicroclimateLightningBase(_MicroclimateSensor):
+    """GOES lightning near the station from /api/lightning; unavailable where it is not enabled."""
+
+    _attr_entity_category = None
+
+    def _lightning(self) -> dict | None:
+        data = self.coordinator.data.lightning if self.coordinator.data else None
+        return data if data and data.get("enabled") else None
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._lightning() is not None
+
+
+class MicroclimateLightningSensor(_MicroclimateLightningBase):
+    """Pool/jacuzzi go/no-go by the 30-30 rule: unsafe, storm nearby, storms forecast, clear or unknown."""
+
+    _attr_name = "Lightning"
+    _attr_icon = "mdi:weather-lightning"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["unsafe", "storm nearby", "storms forecast", "clear", "unknown"]
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "lightning")
+
+    @property
+    def native_value(self) -> str | None:
+        data = self._lightning()
+        return data.get("verdict") if data else None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        data = self._lightning()
+        if not data:
+            return None
+        keys = (
+            "safe",
+            "nearest_km",
+            "nearest_bearing_deg",
+            "last_flash_minutes_ago",
+            "strike_count",
+            "nearby_count",
+            "minutes_until_safe",
+            "forecast_thunder_share",
+            "data_age_minutes",
+        )
+        return {k: data.get(k) for k in keys}
+
+
+class MicroclimateLightningDistanceSensor(_MicroclimateLightningBase):
+    """Distance to the nearest flash in the last 30 minutes; unknown when there was none."""
+
+    _attr_name = "Nearest lightning"
+    _attr_icon = "mdi:flash"
+    _attr_device_class = SensorDeviceClass.DISTANCE
+    _attr_native_unit_of_measurement = UnitOfLength.KILOMETERS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator: MicroclimateCoordinator) -> None:
+        super().__init__(coordinator, "nearest_lightning")
+
+    @property
+    def native_value(self) -> float | None:
+        data = self._lightning()
+        return data.get("nearest_km") if data else None
 
 
 class _MicroclimateSourceSensor(_MicroclimateSensor):
